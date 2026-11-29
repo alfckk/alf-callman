@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "PingFang TC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --color-base: #0f1115;
+  --color-panel: #151821;
+  --color-elevated: #1c202b;
+  --color-hover: #252a37;
+  --color-line: #2a2f3c;
+  --color-fg: #e6e8ee;
+  --color-muted: #8b91a1;
+  --color-accent: #ff7a45;
+  --color-accent-fg: #ffffff;
+
+  --color-success: #3fb950;
+  --color-info: #58a6ff;
+  --color-warning: #d29922;
+  --color-danger: #f85149;
+
+  --color-method-get: #3fb950;
+  --color-method-post: #e3b341;
+  --color-method-put: #58a6ff;
+  --color-method-patch: #bc8cff;
+  --color-method-delete: #f85149;
+  --color-method-head: #39c5cf;
+  --color-method-options: #db61a2;
+
+  --color-phase-dns: #39c5cf;
+  --color-phase-tcp: #e3b341;
+  --color-phase-tls: #bc8cff;
+  --color-phase-ttfb: #3fb950;
+  --color-phase-download: #58a6ff;
+}
+
+.light {
+  --color-base: #f5f6f8;
+  --color-panel: #ffffff;
+  --color-elevated: #f0f2f5;
+  --color-hover: #e7eaef;
+  --color-line: #dde1e7;
+  --color-fg: #1f2328;
+  --color-muted: #656d7b;
+  --color-accent: #f06424;
+
+  --color-success: #1a7f37;
+  --color-info: #0969da;
+  --color-warning: #9a6700;
+  --color-danger: #cf222e;
+
+  --color-method-get: #1a7f37;
+  --color-method-post: #9a6700;
+  --color-method-put: #0969da;
+  --color-method-patch: #8250df;
+  --color-method-delete: #cf222e;
+  --color-method-head: #1b7c83;
+  --color-method-options: #bf3989;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-base);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+input,
+textarea,
+.cm-editor {
+  user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-line);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.cm-editor {
+  height: 100%;
+  font-size: 12.5px;
+}
+.cm-editor.cm-focused {
+  outline: none !important;
+}
+.cm-scroller {
+  font-family: var(--font-mono) !important;
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+.animate-indeterminate {
+  animation: indeterminate 1.2s ease-in-out infinite;
+}
