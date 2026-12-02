@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api } from "./lib/api";
-import type { Tab } from "./store";
+import { flushGroupEdits, type Tab } from "./store";
 import type { LoadConfig, LoadSnapshot } from "./types";
 import { useWorkspace } from "./workspace";
 
@@ -60,6 +60,7 @@ export const useLoadTests = create<LoadTestState>()(
         set((s) => ({ configs: { ...s.configs, [tabId]: { ...(s.configs[tabId] ?? defaultLoadConfig), ...patch } } })),
 
       start: async (tab) => {
+        await flushGroupEdits();
         const config = get().configs[tab.id] ?? defaultLoadConfig;
         const id = await api.startLoadTest({
           draft: tab.draft,

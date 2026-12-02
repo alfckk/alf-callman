@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api } from "./lib/api";
+import { flushGroupEdits } from "./store";
 import type { Run, RunConfig, RunEvent, RunResult } from "./types";
 import { useWorkspace } from "./workspace";
 
@@ -76,6 +77,7 @@ export const useRunner = create<RunnerState>()(
       },
 
       start: async (config) => {
+        await flushGroupEdits();
         const run = await api.startRun(config);
         // Progress events can arrive before this call returns; keep what they delivered.
         set((s) => ({

@@ -231,6 +231,8 @@ export type NodeKind = "collection" | "folder" | "request";
 
 /** Shared settings on collections and folders, inherited by everything inside them. */
 export interface GroupData {
+  /** Prefixed onto request paths that start with `/`, and available as `{{baseUrl}}`. */
+  baseUrl: string;
   variables: KeyValue[];
   headers: KeyValue[];
 }

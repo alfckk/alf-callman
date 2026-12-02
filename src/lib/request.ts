@@ -45,7 +45,7 @@ export const newExtractor = (partial: Partial<Extractor> = {}): Extractor => ({
 const list = <T extends { id: string }>(value: unknown, make: (partial: Partial<T>) => T): T[] =>
   Array.isArray(value) ? value.map((item) => make({ ...item, id: item?.id ?? uid() })) : [];
 
-export const newGroupData = (): GroupData => ({ variables: [], headers: [] });
+export const newGroupData = (): GroupData => ({ baseUrl: "", variables: [], headers: [] });
 
 const rows = (value: unknown): KeyValue[] =>
   Array.isArray(value) ? value.map((r) => newKeyValue({ ...r, id: r?.id ?? uid() })) : [];
@@ -74,14 +74,15 @@ export function normalizeDraft(data: unknown): RequestDraft {
 
 export function normalizeGroup(data: unknown): GroupData {
   const d = (data ?? {}) as Partial<GroupData>;
-  return { variables: rows(d.variables), headers: rows(d.headers) };
+  return { baseUrl: typeof d.baseUrl === "string" ? d.baseUrl : "", variables: rows(d.variables), headers: rows(d.headers) };
 }
 
 // Compare by content: rows round-tripped through the backend come back with keys reordered.
 const rowsKey = (rows: KeyValue[]) => JSON.stringify(rows.map((r) => [r.key, r.value, r.enabled, !!r.isFile]));
 export const sameRows = (a: KeyValue[], b: KeyValue[]) => rowsKey(a) === rowsKey(b);
 
-export const sameGroup = (a: GroupData, b: GroupData) => sameRows(a.variables, b.variables) && sameRows(a.headers, b.headers);
+export const sameGroup = (a: GroupData, b: GroupData) =>
+  (a.baseUrl ?? "") === (b.baseUrl ?? "") && sameRows(a.variables, b.variables) && sameRows(a.headers, b.headers);
 
 export const RAW_CONTENT_TYPES: Record<RawType, string> = {
   json: "application/json",

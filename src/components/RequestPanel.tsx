@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { toCurl } from "../lib/curl";
 import { methodColor } from "../lib/format";
 import { paramsFromUrl, urlWithParams } from "../lib/request";
-import { buildScope, inheritedHeaders, resolveDraft, substitute, tokenize } from "../lib/variables";
+import { buildScope, groupOverrides, inheritedHeaders, resolveDraft, resolveUrl, tokenize } from "../lib/variables";
 import { isDirty, type Tab, useApp } from "../store";
 import { type BodyMode, HTTP_METHODS, type KeyValue, type RawType, type RequestDraft } from "../types";
 import { useWorkspace } from "../workspace";
@@ -15,15 +15,16 @@ import { KeyValueEditor } from "./KeyValueEditor";
 import { LoadTestPanel } from "./LoadTestPanel";
 import { TestsEditor } from "./TestsEditor";
 import { toast, toastError } from "./overlays";
-import { IconButton, Segmented, Switch, TabStrip } from "./ui";
+import { IconButton, OverflowText, Segmented, Switch, TabStrip } from "./ui";
 import { VariableInput } from "./VariableInput";
 
 /** Saves the tab, asking for a destination when it is not linked to a saved request yet. */
-export async function saveTab(tabId: string) {
+export async function saveTab(tabId: string, quiet = false) {
   try {
     const saved = await useApp.getState().save(tabId);
-    if (saved) toast("Saved");
-    else useWorkspace.getState().openModal({ type: "save", tabId });
+    if (saved) {
+      if (!quiet) toast("Saved");
+    } else useWorkspace.getState().openModal({ type: "save", tabId });
   } catch (err) {
     toastError(err);
   }
@@ -57,18 +58,24 @@ export function RequestPanel({ tab }: { tab: Tab }) {
   const nodes = useWorkspace((s) => s.nodes);
   const environments = useWorkspace((s) => s.environments);
   const environmentId = useWorkspace((s) => s.activeEnvironmentId);
+  const groupEdits = useApp((s) => s.tabs);
   const [copied, setCopied] = useState(false);
   const loadRunning = useLoadTests((s) => s.results[tab.id]?.status === "running");
   const { draft } = tab;
   const loading = !!tab.inFlightId;
   const dirty = isDirty(tab);
 
-  const scope = useMemo(() => buildScope(nodes, environments, tab.nodeId, environmentId), [nodes, environments, tab.nodeId, environmentId]);
-  const urlHasVariables = /\{\{[^{}]*\}\}/.test(draft.url);
+  const overrides = useMemo(() => groupOverrides(groupEdits), [groupEdits]);
+  const scope = useMemo(
+    () => buildScope(nodes, environments, tab.nodeId, environmentId, overrides),
+    [nodes, environments, tab.nodeId, environmentId, overrides],
+  );
+  const resolvedUrl = resolveUrl(draft.url, scope);
+  const urlHasVariables = resolvedUrl !== draft.url || /\{\{[^{}]*\}\}/.test(draft.url);
   const unresolved = urlHasVariables ? tokenize(draft.url, scope).filter((s) => s.variable && !s.variable.resolved) : [];
 
   const copyCurl = async () => {
-    await navigator.clipboard.writeText(toCurl(resolveDraft(draft, scope, inheritedHeaders(nodes, tab.nodeId))));
+    await navigator.clipboard.writeText(toCurl(resolveDraft(draft, scope, inheritedHeaders(nodes, tab.nodeId, overrides))));
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
@@ -150,9 +157,9 @@ export function RequestPanel({ tab }: { tab: Tab }) {
       {urlHasVariables && (
         <div className="-mt-1.5 flex items-center gap-2 px-4 pb-2 font-mono text-[11.5px] text-muted">
           <span className="shrink-0">→</span>
-          <span className="min-w-0 select-text truncate" title={substitute(draft.url, scope)}>
-            {substitute(draft.url, scope)}
-          </span>
+          <OverflowText text={resolvedUrl} className="min-w-0 flex-1">
+            <span className="block select-text truncate">{resolvedUrl}</span>
+          </OverflowText>
           {unresolved.length > 0 && (
             <span className="shrink-0 font-sans text-danger">
               {unresolved.length} unknown variable{unresolved.length > 1 ? "s" : ""}

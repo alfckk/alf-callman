@@ -71,6 +71,14 @@ interface AppState {
 
 const firstTab: Tab = { id: uid(), draft: newDraft() };
 
+const saveTails = new Map<string, Promise<unknown>>();
+function enqueueSave(id: string, job: () => Promise<boolean>): Promise<boolean> {
+  const prev = saveTails.get(id) ?? Promise.resolve();
+  const run = prev.then(job, job);
+  saveTails.set(id, run.then(() => undefined, () => undefined));
+  return run;
+}
+
 export const useApp = create<AppState>()(
   persist(
     (set, get) => {
@@ -158,20 +166,27 @@ export const useApp = create<AppState>()(
           get().newTab({ ...normalizeDraft(node.data), name: node.name }, { nodeId: node.id });
         },
 
-        save: async (id) => {
-          const tab = get().tabs.find((t) => t.id === id);
-          if (!tab) return true;
-          if (tab.groupId) {
-            const node = useWorkspace.getState().nodes.find((n) => n.id === tab.groupId);
-            if (node && tab.groupEdit) await useWorkspace.getState().updateNodeData(node.id, { ...(node.data as object), ...tab.groupEdit });
-            patchTab(id, { groupEdit: undefined });
+        save: (id) =>
+          enqueueSave(id, async () => {
+            const tab = get().tabs.find((t) => t.id === id);
+            if (!tab) return true;
+            if (tab.groupId) {
+              const edit = tab.groupEdit;
+              const node = useWorkspace.getState().nodes.find((n) => n.id === tab.groupId);
+              if (node && edit) {
+                const data = { ...(node.data as object), ...normalizeGroup(edit) };
+                await useWorkspace.getState().updateNodeData(node.id, data);
+              }
+              // A newer edit typed while this save was in flight must stay dirty.
+              const latest = get().tabs.find((t) => t.id === id)?.groupEdit;
+              if (!latest || (edit && sameGroup(latest, edit))) patchTab(id, { groupEdit: undefined });
+              return true;
+            }
+            if (!tab.nodeId) return false;
+            await useWorkspace.getState().updateNodeData(tab.nodeId, tab.draft);
+            patchTab(id, { savedSnapshot: serialize(tab.draft) });
             return true;
-          }
-          if (!tab.nodeId) return false;
-          await useWorkspace.getState().updateNodeData(tab.nodeId, tab.draft);
-          patchTab(id, { savedSnapshot: serialize(tab.draft) });
-          return true;
-        },
+          }),
 
         saveAs: async (id, parentId, name) => {
           const tab = get().tabs.find((t) => t.id === id);
@@ -205,6 +220,7 @@ export const useApp = create<AppState>()(
         },
 
         send: async (id) => {
+          await flushGroupEdits();
           const tab = get().tabs.find((t) => t.id === id);
           if (!tab || tab.inFlightId || !tab.draft.url.trim()) return;
           const executionId = uid();
@@ -251,7 +267,7 @@ export const useApp = create<AppState>()(
     },
     {
       name: "callman-workspace",
-      version: 4,
+      version: 5,
       migrate: (persisted) => {
         const state = persisted as Pick<AppState, "tabs" | "activeId" | "theme" | "view">;
         // New draft fields must land in the saved snapshot too, or every saved tab looks modified.
@@ -259,6 +275,7 @@ export const useApp = create<AppState>()(
           ...t,
           draft: normalizeDraft(t.draft),
           savedSnapshot: t.savedSnapshot && serialize(normalizeDraft(JSON.parse(t.savedSnapshot))),
+          groupEdit: t.groupEdit ? normalizeGroup(t.groupEdit) : undefined,
         }));
         return state as never;
       },
@@ -281,3 +298,9 @@ export const useApp = create<AppState>()(
 );
 
 export const useActiveTab = () => useApp((s) => s.tabs.find((t) => t.id === s.activeId) ?? s.tabs[0]);
+
+/** Writes unsaved collection and folder edits so the next request sees them. */
+export async function flushGroupEdits() {
+  const dirty = useApp.getState().tabs.filter((t) => t.groupId && t.groupEdit);
+  for (const tab of dirty) await useApp.getState().save(tab.id);
+}

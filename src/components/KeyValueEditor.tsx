@@ -4,7 +4,7 @@ import { FileText, ListChecks, Paperclip, Trash2, Type } from "lucide-react";
 import { useState } from "react";
 import { newKeyValue, uid } from "../lib/request";
 import type { KeyValue } from "../types";
-import { Checkbox, IconButton } from "./ui";
+import { Checkbox, IconButton, OverflowText, WrapInput } from "./ui";
 
 function toBulkText(rows: KeyValue[]): string {
   return rows
@@ -27,8 +27,9 @@ function fromBulkText(text: string, previous: KeyValue[]): KeyValue[] {
     });
 }
 
-const cellInput =
-  "h-8 w-full min-w-0 bg-transparent px-2 font-mono text-[12.5px] outline-none placeholder:text-muted/50 focus:bg-elevated";
+const valueInput =
+  "w-full min-w-0 bg-transparent px-2 font-mono text-[12.5px] outline-none placeholder:text-muted/50 focus:bg-elevated";
+const cellInput = `h-8 ${valueInput}`;
 
 export function KeyValueEditor({
   rows,
@@ -96,7 +97,7 @@ export function KeyValueEditor({
       ) : (
         <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
           <div className="overflow-hidden rounded-md border border-line">
-            <div className="grid grid-cols-[32px_1fr_1.4fr_auto] border-b border-line bg-elevated text-[11px] font-medium uppercase tracking-wide text-muted">
+            <div className="grid grid-cols-[32px_minmax(0,1fr)_minmax(0,1.4fr)_auto] border-b border-line bg-elevated text-[11px] font-medium uppercase tracking-wide text-muted">
               <div className="flex items-center justify-center">
                 {rows.length > 0 && (
                   <Checkbox
@@ -116,7 +117,7 @@ export function KeyValueEditor({
                 <div
                   key={row?.id ?? ghostId}
                   className={clsx(
-                    "group grid grid-cols-[32px_1fr_1.4fr_auto] border-line",
+                    "group grid grid-cols-[32px_minmax(0,1fr)_minmax(0,1.4fr)_auto] border-line",
                     i < rows.length && "border-b",
                     row && !row.enabled && "opacity-50",
                   )}
@@ -133,25 +134,25 @@ export function KeyValueEditor({
                   />
                   <div className="flex min-w-0 items-center border-l border-line">
                     {row?.isFile ? (
-                      <button
-                        type="button"
-                        onClick={() => pickFile(row)}
-                        title={row.value}
-                        className="flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2 text-left font-mono text-[12.5px] hover:bg-elevated"
-                      >
-                        <Paperclip size={12} className="shrink-0 text-accent" />
-                        <span className="truncate">{row.value ? row.value.split("/").pop() : "Select file…"}</span>
-                      </button>
+                      <OverflowText text={row.value} className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => pickFile(row)}
+                          className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-left font-mono text-[12.5px] hover:bg-elevated"
+                        >
+                          <Paperclip size={12} className="shrink-0 text-accent" />
+                          <span className="truncate">{row.value ? row.value.split("/").pop() : "Select file…"}</span>
+                        </button>
+                      </OverflowText>
                     ) : (
-                      <input
-                        className={cellInput}
-                        placeholder={valuePlaceholder}
-                        spellCheck={false}
-                        value={row?.value ?? ""}
-                        onChange={(e) =>
-                          row ? update(row.id, { value: e.target.value }) : appendFromGhost({ value: e.target.value })
-                        }
-                      />
+                      <OverflowText text={row?.value ?? ""} className="min-w-0 flex-1">
+                        <WrapInput
+                          className={valueInput}
+                          placeholder={valuePlaceholder}
+                          value={row?.value ?? ""}
+                          onChange={(value) => (row ? update(row.id, { value }) : appendFromGhost({ value }))}
+                        />
+                      </OverflowText>
                     )}
                   </div>
                   <div className={clsx("flex items-center justify-end gap-0.5 border-l border-line px-0.5", allowFiles ? "w-[60px]" : "w-[32px]")}>

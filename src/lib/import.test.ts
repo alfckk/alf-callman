@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseCurl, shellSplit, toCurl } from "./curl";
 import { parsePostmanCollection, parsePostmanEnvironment } from "./postman";
 import { paramsFromUrl, urlWithParams } from "./request";
-import { buildScope, substitute, tokenize } from "./variables";
+import { buildScope, resolveUrl, substitute, tokenize } from "./variables";
 import type { Environment, TreeNode } from "../types";
 
 const pairs = (rows: { key: string; value: string; enabled?: boolean }[]) => rows.map((r) => [r.key, r.value]);
@@ -153,6 +153,24 @@ describe("variables", () => {
     expect(scope.get("a")).toEqual({ value: "dev", source: "environment" });
     expect(scope.get("b")?.value).toBe("folder");
     expect(substitute("{{a}}/{{g}}/{{nope}}", scope)).toBe("dev/folder!/{{nope}}");
+  });
+
+  it("prefixes paths with a base url, inner folders winning", () => {
+    const withField: TreeNode[] = [
+      { id: "c", parentId: null, kind: "collection", name: "C", sort: 0, data: { baseUrl: "https://api.example.com/", variables: [kv("base", "https://ignored")], headers: [] } },
+      { id: "f", parentId: "c", kind: "folder", name: "F", sort: 0, data: { baseUrl: "https://folder.example", variables: [], headers: [] } },
+      { id: "r", parentId: "f", kind: "request", name: "R", sort: 0, data: {} },
+    ];
+    const scope = buildScope(withField, [], "r", null);
+    expect(resolveUrl("/users", scope)).toBe("https://folder.example/users");
+    expect(resolveUrl("{{baseUrl}}/x", scope)).toBe("https://folder.example/x");
+    expect(resolveUrl("https://other/x", scope)).toBe("https://other/x");
+
+    const withVar: TreeNode[] = [
+      { id: "c", parentId: null, kind: "collection", name: "C", sort: 0, data: { variables: [kv("base", "https://from-var")], headers: [] } },
+      { id: "r", parentId: "c", kind: "request", name: "R", sort: 0, data: {} },
+    ];
+    expect(resolveUrl("/v1", buildScope(withVar, [], "r", null))).toBe("https://from-var/v1");
   });
 
   it("tokenizes for highlighting", () => {

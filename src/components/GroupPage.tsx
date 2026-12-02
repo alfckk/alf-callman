@@ -1,8 +1,9 @@
 import clsx from "clsx";
 import { Box, ChevronRight, Copy, ExternalLink, FilePlus2, Folder, FolderPlus, ListChecks, Play, RotateCcw, Save } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatMs, formatRelativeTime, methodColor } from "../lib/format";
 import { newDraft, newGroupData, normalizeDraft, normalizeGroup } from "../lib/request";
+import { groupBase, groupOverrides, inheritedBaseUrl } from "../lib/variables";
 import { useRunner } from "../runner";
 import { type GroupSection, type Tab, useApp } from "../store";
 import type { TreeNode } from "../types";
@@ -12,7 +13,7 @@ import { KeyValueEditor } from "./KeyValueEditor";
 import { saveTab } from "./RequestPanel";
 import { runTone } from "./RunnerView";
 import { Button, menuHandler, toastError } from "./overlays";
-import { EmptyState, TabStrip } from "./ui";
+import { EmptyState, OverflowText, TabStrip } from "./ui";
 
 const enabledCount = (rows: { key: string; enabled: boolean }[]) => rows.filter((r) => r.enabled && r.key).length;
 
@@ -20,6 +21,12 @@ export function GroupPage({ tab }: { tab: Tab }) {
   const nodes = useWorkspace((s) => s.nodes);
   const node = nodes.find((n) => n.id === tab.groupId);
   const saved = useMemo(() => normalizeGroup(node?.data), [node?.data]);
+
+  useEffect(() => {
+    if (!tab.groupEdit) return;
+    const timer = setTimeout(() => void saveTab(tab.id, true), 400);
+    return () => clearTimeout(timer);
+  }, [tab.groupEdit, tab.id]);
 
   if (!node) return <EmptyState icon={<Folder size={32} />} title="This collection no longer exists" />;
 
@@ -56,9 +63,12 @@ export function GroupPage({ tab }: { tab: Tab }) {
         {section === "overview" && <Overview node={node} nodes={nodes} variables={enabledCount(saved.variables)} headers={enabledCount(saved.headers)} />}
         {section !== "overview" && (
           <div className="flex h-full flex-col">
+            {section === "variables" && (
+              <BaseUrlField node={node} value={edit.baseUrl} onChange={(baseUrl) => editGroup(tab.id, { ...edit, baseUrl })} />
+            )}
             <p className="px-4 pt-3 text-[11.5px] text-muted">
               {section === "variables"
-                ? `Available to every request in this ${node.kind} as {{name}}. Inner folders override outer ones; the active environment overrides both.`
+                ? `Other variables are available as {{name}}. An inner folder overrides an outer one, and the active environment overrides both.`
                 : `Sent with every request in this ${node.kind}. A request's own header with the same name takes precedence.`}
             </p>
             <div className="min-h-0 flex-1 pt-1">
@@ -149,6 +159,34 @@ function NameInput({ node }: { node: TreeNode }) {
   );
 }
 
+function BaseUrlField({ node, value, onChange }: { node: TreeNode; value: string; onChange: (value: string) => void }) {
+  const nodes = useWorkspace((s) => s.nodes);
+  const tabs = useApp((s) => s.tabs);
+  const inherited = useMemo(() => inheritedBaseUrl(nodes, node.id, groupOverrides(tabs)), [nodes, node.id, tabs]);
+  const fromVariable = groupBase({ ...normalizeGroup(node.data), baseUrl: "" });
+  return (
+    <div className="px-4 pt-3">
+      <label className="block text-[11px] font-medium uppercase tracking-wide text-muted" htmlFor="base-url">
+        Base URL
+      </label>
+      <OverflowText text={value} className="mt-1">
+        <input
+          id="base-url"
+          value={value}
+          placeholder={inherited || fromVariable || "https://api.example.com"}
+          spellCheck={false}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-8 w-full rounded-md border border-line bg-elevated px-2.5 font-mono text-[12.5px] outline-none placeholder:text-muted/50 focus:border-accent"
+        />
+      </OverflowText>
+      <p className="mt-1 text-[11.5px] text-muted">
+        Paths that start with / use this URL, and {"{{baseUrl}}"} works in any field.
+        {value.trim() ? " A folder overrides its collection." : inherited ? ` Inheriting ${inherited}.` : fromVariable ? ` Currently ${fromVariable}, from a variable.` : ""}
+      </p>
+    </div>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-lg border border-line bg-elevated/40 px-3 py-2">
@@ -159,6 +197,9 @@ function Stat({ label, value }: { label: string; value: number }) {
 }
 
 function Overview({ node, nodes, variables, headers }: { node: TreeNode; nodes: TreeNode[]; variables: number; headers: number }) {
+  const own = groupBase(normalizeGroup(node.data));
+  const inherited = useMemo(() => (own ? "" : inheritedBaseUrl(nodes, node.id)), [nodes, node.id, own]);
+  const base = own || inherited;
   const requests = useMemo(() => requestsUnder(nodes, node.id), [nodes, node.id]);
   const folders = useMemo(() => {
     let count = 0;
@@ -192,6 +233,10 @@ function Overview({ node, nodes, variables, headers }: { node: TreeNode; nodes: 
           <Stat label="Headers" value={headers} />
         </button>
       </div>
+      <button type="button" className="mt-3 block max-w-3xl text-left" onClick={() => patchTab(tabId, { groupSection: "variables" })}>
+        <span className="text-[10.5px] uppercase tracking-wide text-muted">Base URL{base && !own ? " (inherited)" : ""}</span>
+        <span className="mt-0.5 block truncate font-mono text-[12.5px]">{base || "Not set — requests need a full URL"}</span>
+      </button>
 
       <h3 className="mb-2 mt-6 text-[12px] font-semibold uppercase tracking-wider text-muted">Requests</h3>
       {requests.length === 0 ? (

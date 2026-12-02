@@ -68,6 +68,8 @@ pub struct RequestDraft {
 pub struct GroupData {
     pub headers: Vec<Row>,
     pub variables: Vec<Row>,
+    /// Prefixed onto request paths that start with `/`, and exposed as `{{baseUrl}}`.
+    pub base_url: String,
 }
 
 #[derive(Debug, Default)]
@@ -98,6 +100,11 @@ pub fn build_scope(conn: &Connection, node_id: Option<&str>, environment_id: Opt
         for group in workspace::ancestry(conn, id)?.iter().rev().filter(|n| n.kind != NodeKind::Request) {
             let data: GroupData = serde_json::from_value(group.data.clone()).unwrap_or_default();
             insert_rows(&mut scope.vars, &data.variables);
+            // The dedicated field wins over a variable of the same name at this level.
+            let base = data.base_url.trim();
+            if !base.is_empty() {
+                scope.vars.insert("baseUrl".to_string(), base.to_string());
+            }
             scope.headers.extend(data.headers.into_iter().filter(|h| h.enabled && !h.key.trim().is_empty()));
         }
     }
@@ -144,6 +151,25 @@ fn substitute_once(input: &str, vars: &HashMap<String, String>) -> String {
     out
 }
 
+/// `baseUrl`, then `base_url`, then `base`. Empty values are skipped.
+fn effective_base(vars: &HashMap<String, String>) -> Option<&str> {
+    ["baseUrl", "base_url", "base"].iter().find_map(|key| {
+        vars.get(*key).map(|v| v.trim().trim_end_matches('/')).filter(|v| !v.is_empty())
+    })
+}
+
+/// Prefixes a collection or folder base URL onto a path. Absolute URLs and unresolved
+/// `{{variables}}` are left alone.
+fn join_base(url: &str, vars: &HashMap<String, String>) -> String {
+    let Some(base) = effective_base(vars) else { return url.to_string() };
+    let path = url.trim();
+    if path.starts_with('/') && !path.starts_with("//") && !path.contains("{{") {
+        format!("{base}{path}")
+    } else {
+        url.to_string()
+    }
+}
+
 /// Replaces `{{name}}` references; values may reference other variables (bounded depth).
 /// Unknown variables are left untouched.
 pub fn substitute(input: &str, vars: &HashMap<String, String>) -> String {
@@ -187,7 +213,7 @@ fn raw_content_type(raw_type: &str) -> &'static str {
 /// Resolves variables and inherited headers into a request the engine can execute.
 pub fn prepare(draft: &RequestDraft, scope: &Scope, execution_id: &str) -> Result<HttpRequest, String> {
     let vars = &scope.vars;
-    let url = substitute(&draft.url, vars);
+    let url = join_base(&substitute(&draft.url, vars), vars);
     if let Some(name) = unresolved(&url) {
         return Err(format!("Unresolved variable {name} in URL"));
     }
@@ -293,6 +319,32 @@ mod tests {
             other => panic!("unexpected body {other:?}"),
         }
         assert!(prepared.settings.use_cookie_jar);
+    }
+
+    #[test]
+    fn base_url_prefixes_paths_and_inner_folders_win() {
+        let conn = db::open_in_memory().unwrap();
+        let col = create_node(&conn, None, NodeKind::Collection, "C", &json!({
+            "baseUrl": "https://api.example.com/",
+            "variables": [{"key": "base", "value": "https://ignored.example", "enabled": true}]
+        })).unwrap();
+        let folder = create_node(&conn, Some(&col.id), NodeKind::Folder, "F", &json!({
+            "baseUrl": "https://folder.example"
+        })).unwrap();
+        let req = create_node(&conn, Some(&folder.id), NodeKind::Request, "R", &json!({})).unwrap();
+        let scope = build_scope(&conn, Some(&req.id), None).unwrap();
+        let draft: RequestDraft = serde_json::from_value(json!({"url": "/users"})).unwrap();
+        assert_eq!(prepare(&draft, &scope, "e").unwrap().url, "https://folder.example/users");
+
+        let only_var = create_node(&conn, None, NodeKind::Collection, "V", &json!({
+            "variables": [{"key": "base", "value": "https://from-var", "enabled": true}]
+        })).unwrap();
+        let req2 = create_node(&conn, Some(&only_var.id), NodeKind::Request, "R2", &json!({})).unwrap();
+        let scope2 = build_scope(&conn, Some(&req2.id), None).unwrap();
+        let absolute: RequestDraft = serde_json::from_value(json!({"url": "{{base}}/x"})).unwrap();
+        assert_eq!(prepare(&absolute, &scope2, "e").unwrap().url, "https://from-var/x");
+        let relative: RequestDraft = serde_json::from_value(json!({"url": "/v1"})).unwrap();
+        assert_eq!(prepare(&relative, &scope2, "e").unwrap().url, "https://from-var/v1");
     }
 
     #[test]

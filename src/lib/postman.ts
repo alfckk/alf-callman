@@ -158,7 +158,7 @@ function convertRequest(name: string, req: PmRequest | string): RequestDraft {
 }
 
 function groupData(item: PmItem): GroupData {
-  return { variables: toRows(item.variable), headers: authToHeaders(item.auth).headers };
+  return { baseUrl: "", variables: toRows(item.variable), headers: authToHeaders(item.auth).headers };
 }
 
 function convertItem(item: PmItem): ImportNode {

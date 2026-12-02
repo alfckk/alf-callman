@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { type DragEvent, useMemo, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from "react";
 import { methodColor } from "../lib/format";
 import { newDraft, newGroupData, normalizeDraft } from "../lib/request";
 import { useRunner } from "../runner";
@@ -29,6 +29,7 @@ import { type MenuEntry, menuHandler, openMenuBelow, toastError } from "./overla
 import { EmptyState, IconButton } from "./ui";
 
 type DropPosition = "before" | "after" | "inside";
+type Drop = { id: string; position: DropPosition };
 
 function isAncestor(nodes: TreeNode[], ancestorId: string, nodeId: string | null): boolean {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -57,7 +58,9 @@ export function CollectionsView() {
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
-  const [drop, setDrop] = useState<{ id: string; position: DropPosition } | null>(null);
+  const [drop, setDrop] = useState<Drop | null>(null);
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
 
   /** When filtering: ids of matching nodes plus their ancestors (all shown expanded). */
   const visible = useMemo(() => {
@@ -124,47 +127,78 @@ export function CollectionsView() {
     ];
   };
 
-  /** Returns the parent the dragged node would land under, or null when the drop is not allowed. */
-  const dropParent = (node: TreeNode, position: DropPosition): { parentId: string | null } | null => {
-    const dragged = nodes.find((n) => n.id === dragId);
-    if (!dragged || dragged.id === node.id) return null;
+  /** Whether `draggedId` may land under the parent implied by dropping at `position` of `node`. */
+  const canDrop = (all: TreeNode[], draggedId: string, node: TreeNode, position: DropPosition) => {
+    const dragged = all.find((n) => n.id === draggedId);
+    if (!dragged || dragged.id === node.id) return false;
     const parentId = position === "inside" ? node.id : node.parentId;
-    if (dragged.kind === "collection" ? parentId !== null : parentId === null) return null;
-    if (parentId && isAncestor(nodes, dragged.id, parentId)) return null;
-    return { parentId };
+    if (dragged.kind === "collection" ? parentId !== null : parentId === null) return false;
+    return !(parentId && isAncestor(all, dragged.id, parentId));
   };
 
-  const onDragOver = (e: DragEvent, node: TreeNode) => {
-    if (!dragId) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = (e.clientY - rect.top) / rect.height;
+  const dropAt = (draggedId: string, x: number, y: number): Drop | null => {
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-node-id]");
+    const { nodes: all, expanded: open } = useWorkspace.getState();
+    const node = row && all.find((n) => n.id === row.dataset.nodeId);
+    if (!row || !node) return null;
+    const rect = row.getBoundingClientRect();
+    const ratio = (y - rect.top) / rect.height;
     const edge: DropPosition = ratio < 0.5 ? "before" : "after";
     let position: DropPosition = edge;
-    if (node.kind !== "request" && ((ratio >= 0.25 && ratio <= 0.75) || (edge === "after" && expanded.includes(node.id)))) {
+    if (node.kind !== "request" && ((ratio >= 0.25 && ratio <= 0.75) || (edge === "after" && open.includes(node.id)))) {
       position = "inside";
     }
-    if (!dropParent(node, position)) position = edge;
-    if (!dropParent(node, position)) {
-      setDrop(null);
-      return;
-    }
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    setDrop({ id: node.id, position });
+    if (!canDrop(all, draggedId, node, position)) position = edge;
+    return canDrop(all, draggedId, node, position) ? { id: node.id, position } : null;
   };
 
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    if (!dragId || !drop) return;
-    const target = nodes.find((n) => n.id === drop.id);
-    if (!target) return;
-    const parentId = drop.position === "inside" ? target.id : target.parentId;
-    const siblings = childrenOf(nodes, parentId).filter((n) => n.id !== dragId);
+  const commitDrop = (draggedId: string, target: Drop) => {
+    const all = useWorkspace.getState().nodes;
+    const node = all.find((n) => n.id === target.id);
+    if (!node) return;
+    const parentId = target.position === "inside" ? node.id : node.parentId;
+    const siblings = childrenOf(all, parentId).filter((n) => n.id !== draggedId);
     const index =
-      drop.position === "inside" ? siblings.length : siblings.findIndex((n) => n.id === target.id) + (drop.position === "after" ? 1 : 0);
-    void ws.moveNode(dragId, parentId, index).catch(toastError);
-    setDragId(null);
-    setDrop(null);
+      target.position === "inside" ? siblings.length : siblings.findIndex((n) => n.id === node.id) + (target.position === "after" ? 1 : 0);
+    void ws.moveNode(draggedId, parentId, index).catch(toastError);
+  };
+
+  /** Pointer-driven drag: WKWebView's HTML5 drag and drop is unreliable inside Tauri. */
+  const startDrag = (e: ReactPointerEvent, node: TreeNode) => {
+    if (e.button !== 0 || renaming === node.id || (e.target as HTMLElement).closest("button,input")) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
+    let target: Drop | null = null;
+
+    const move = (ev: PointerEvent) => {
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+        started = true;
+        setDragId(node.id);
+      }
+      target = dropAt(node.id, ev.clientX, ev.clientY);
+      setDrop(target);
+      setGhost({ x: ev.clientX, y: ev.clientY });
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key);
+      if (started) {
+        suppressClick.current = true;
+        setTimeout(() => (suppressClick.current = false));
+        if (commit && target) commitDrop(node.id, target);
+      }
+      setDragId(null);
+      setDrop(null);
+      setGhost(null);
+    };
+    const up = () => finish(true);
+    const key = (ev: KeyboardEvent) => ev.key === "Escape" && finish(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", key);
   };
 
   const renderNode = (node: TreeNode, depth: number) => {
@@ -178,20 +212,10 @@ export function CollectionsView() {
     return (
       <div key={node.id}>
         <div
-          draggable={renaming !== node.id}
-          onDragStart={(e) => {
-            e.dataTransfer.setData("text/plain", node.id);
-            e.dataTransfer.effectAllowed = "move";
-            setDragId(node.id);
-          }}
-          onDragEnd={() => {
-            setDragId(null);
-            setDrop(null);
-          }}
-          onDragOver={(e) => onDragOver(e, node)}
-          onDragLeave={() => isDrop && setDrop(null)}
-          onDrop={onDrop}
+          data-node-id={node.id}
+          onPointerDown={(e) => startDrag(e, node)}
           onClick={() => {
+            if (suppressClick.current) return;
             if (!group) return openNode(node);
             // A second click on the open page collapses or expands it.
             if (activeNodeId === node.id) ws.setExpanded(node.id, !open);
@@ -204,7 +228,7 @@ export function CollectionsView() {
           onContextMenu={menuHandler(() => menuFor(node))}
           style={{ paddingLeft: 6 + depth * 14 }}
           className={clsx(
-            "group relative flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-1 transition-colors",
+            "group relative flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-md pr-1 transition-colors",
             activeNodeId === node.id ? "bg-elevated text-fg" : "hover:bg-hover",
             dragId === node.id && "opacity-40",
             isDrop && drop.position === "inside" && "bg-accent/15 ring-1 ring-accent",
@@ -295,6 +319,7 @@ export function CollectionsView() {
   };
 
   const roots = childrenOf(nodes, null);
+  const dragged = dragId ? nodes.find((n) => n.id === dragId) : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -352,6 +377,17 @@ export function CollectionsView() {
           roots.map((n) => renderNode(n, 0))
         )}
       </div>
+      {ghost && dragged && (
+        <div
+          style={{ left: ghost.x + 12, top: ghost.y + 8 }}
+          className={clsx(
+            "pointer-events-none fixed z-[90] max-w-[220px] truncate rounded-md border bg-elevated px-2 py-1 text-[12px] shadow-xl",
+            drop ? "border-accent text-fg" : "border-line text-muted",
+          )}
+        >
+          {dragged.name}
+        </div>
+      )}
     </div>
   );
 }

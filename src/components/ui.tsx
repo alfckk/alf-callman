@@ -1,5 +1,117 @@
 import clsx from "clsx";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+let measureCanvas: CanvasRenderingContext2D | null | undefined;
+
+function textOverflows(root: HTMLElement): boolean {
+  const field = root.querySelector("input,textarea");
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    if (!field.value) return false;
+    if (field.scrollWidth > field.clientWidth + 1 || field.scrollHeight > field.clientHeight + 1) return true;
+    measureCanvas ??= document.createElement("canvas").getContext("2d");
+    if (!measureCanvas) return false;
+    const style = getComputedStyle(field);
+    measureCanvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return measureCanvas.measureText(field.value).width > field.clientWidth - 16;
+  }
+  const clipped = root.querySelector(".truncate");
+  const target = clipped instanceof HTMLElement ? clipped : root;
+  return target.scrollWidth > target.clientWidth + 1;
+}
+
+/** Shows the full text, wrapped, while the truncated content is hovered (fields expand themselves while edited). */
+export function OverflowText({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [box, setBox] = useState<{ left: number; top: number; width: number; above: boolean } | null>(null);
+  const open = hover && !focus;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!open || !el || !text || !textOverflows(el)) {
+      setBox(null);
+      return;
+    }
+    const target = el.querySelector("input,textarea") ?? el;
+    const rect = target.getBoundingClientRect();
+    const width = Math.min(420, Math.max(rect.width, 220));
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const above = rect.bottom + 96 > window.innerHeight && rect.top > 96;
+    setBox({ left, top: above ? rect.top - 6 : rect.bottom + 6, width, above });
+  }, [open, text]);
+
+  return (
+    <div
+      ref={ref}
+      className={className}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocus(true)}
+      onBlur={() => setFocus(false)}
+    >
+      {children}
+      {box &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{ left: box.left, top: box.top, width: box.width, transform: box.above ? "translateY(-100%)" : undefined }}
+            className="pointer-events-none fixed z-[80] whitespace-pre-wrap break-all rounded-md border border-line bg-elevated px-2.5 py-1.5 font-mono text-[12px] leading-relaxed text-fg shadow-2xl"
+          >
+            {text}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+/** Single-line field that wraps and grows to show the whole value while it is being edited. */
+export function WrapInput({
+  value,
+  onChange,
+  className,
+  placeholder,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+  placeholder?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const [editing, setEditing] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "";
+    if (editing) el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+    else el.scrollLeft = 0;
+  }, [value, editing]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      wrap={editing ? "soft" : "off"}
+      spellCheck={false}
+      placeholder={placeholder}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\r?\n/g, ""))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) e.preventDefault();
+      }}
+      onFocus={() => setEditing(true)}
+      onBlur={() => setEditing(false)}
+      className={clsx(
+        "block resize-none py-[7px] leading-[18px]",
+        editing ? "overflow-y-auto whitespace-pre-wrap break-all" : "overflow-hidden whitespace-nowrap",
+        className,
+      )}
+    />
+  );
+}
 
 export function IconButton({ className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
